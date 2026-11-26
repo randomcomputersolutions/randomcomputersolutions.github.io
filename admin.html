@@ -67,6 +67,14 @@
     </div>
   </div>
 
+  <div class="card" id="paystage" style="display:none; margin-top:18px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div style="font-weight:600; color:#0b4a8b;">Recent payments</div>
+      <a href="#" onclick="loadPayments(); return false;" style="font-size:14px; color:#0b4a8b;">Refresh</a>
+    </div>
+    <div id="paylist" style="font-size:14px; color:#52606d; margin-top:8px;">Loading…</div>
+  </div>
+
   <div class="card" id="alertstage" style="display:none; margin-top:18px;">
     <div style="font-weight:600; color:#0b4a8b;">Payment alerts on this phone</div>
     <div id="alertstatus" style="font-size:14px; color:#52606d; margin-top:6px;">Checking…</div>
@@ -127,7 +135,9 @@ async function unlock() {
     document.getElementById("pinstage").style.display = "none";
     document.getElementById("formstage").style.display = "block";
     document.querySelector(".sub").textContent = "Add a new customer";
+    document.getElementById("paystage").style.display = "block";
     document.getElementById("alertstage").style.display = "block";
+    loadPayments();
     alertsInit();
     document.getElementById("cid").focus();
   } catch (e) {
@@ -211,6 +221,35 @@ async function alertApi(body) {
   var data = await res.json();
   if (!res.ok) throw new Error(data.error || "Something went wrong.");
   return data;
+}
+
+async function loadPayments() {
+  var box = document.getElementById("paylist");
+  box.textContent = "Loading…";
+  try {
+    var d = await alertApi({ pin: verifiedPin, action: "recent" });
+    box.textContent = "";
+    if (!d.payments.length) { box.textContent = "No online payments yet."; return; }
+    d.payments.forEach(function (p) {
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-top:1px solid #e6edf4;";
+      var left = document.createElement("div");
+      var nm = document.createElement("div");
+      nm.style.cssText = "color:#1f2933; font-weight:600;";
+      nm.textContent = p.name || p.user_id;
+      var sub = document.createElement("div");
+      sub.style.fontSize = "12px";
+      sub.textContent = p.user_id + " · " + new Date(p.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+      left.appendChild(nm); left.appendChild(sub);
+      var amt = document.createElement("div");
+      amt.style.cssText = "color:#1e7a46; font-weight:700; white-space:nowrap;";
+      amt.textContent = "₹" + p.amount;
+      row.appendChild(left); row.appendChild(amt);
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.textContent = "Could not load payments: " + e.message;
+  }
 }
 
 function b64ToU8(s) {
