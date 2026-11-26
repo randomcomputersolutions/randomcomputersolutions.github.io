@@ -67,6 +67,14 @@
     </div>
   </div>
 
+  <div class="card" id="alertstage" style="display:none; margin-top:18px;">
+    <div style="font-weight:600; color:#0b4a8b;">Payment alerts on this phone</div>
+    <div id="alertstatus" style="font-size:14px; color:#52606d; margin-top:6px;">Checking…</div>
+    <button id="alertOn" onclick="enableAlerts()" style="display:none;">Enable payment alerts</button>
+    <button id="alertTest" onclick="testAlert()" style="display:none;">Send test alert</button>
+    <button id="alertOff" onclick="disableAlerts()" style="display:none; background:#6b7a89;">Turn off alerts</button>
+  </div>
+
   <div id="msg" class="msg"></div>
 
   <a class="home-link" href="index.html">&#8592; Back to Random Computer Solutions</a>
@@ -119,6 +127,8 @@ async function unlock() {
     document.getElementById("pinstage").style.display = "none";
     document.getElementById("formstage").style.display = "block";
     document.querySelector(".sub").textContent = "Add a new customer";
+    document.getElementById("alertstage").style.display = "block";
+    alertsInit();
     document.getElementById("cid").focus();
   } catch (e) {
     showError(e.message);
@@ -184,6 +194,106 @@ async function save() {
     showError(e.message);
   } finally {
     btn.disabled = false; btn.textContent = "Save customer";
+  }
+}
+
+// ---------- Payment alerts (Web Push) ----------
+async function alertApi(body) {
+  var res = await fetch(SUPABASE_URL + "/functions/v1/owner-alerts", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + ANON_KEY,
+      "apikey": ANON_KEY
+    },
+    body: JSON.stringify(body)
+  });
+  var data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+
+function b64ToU8(s) {
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  var raw = atob(s), out = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function setAlertUI(state, text) {
+  document.getElementById("alertstatus").textContent = text;
+  document.getElementById("alertOn").style.display = state === "off" ? "block" : "none";
+  document.getElementById("alertTest").style.display = state === "on" ? "block" : "none";
+  document.getElementById("alertOff").style.display = state === "on" ? "block" : "none";
+}
+
+var swReg = null;
+
+async function alertsInit() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    setAlertUI("none", "This browser can't show push alerts. On iPhone, add this page to the Home Screen first; on Android use Chrome.");
+    return;
+  }
+  try {
+    swReg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    var sub = await swReg.pushManager.getSubscription();
+    if (sub && Notification.permission === "granted") {
+      var st = await alertApi({ pin: verifiedPin, action: "status", endpoint: sub.endpoint });
+      if (st.subscribed) { setAlertUI("on", "Alerts are ON for this phone."); return; }
+    }
+    setAlertUI("off", "Alerts are OFF on this phone.");
+  } catch (e) {
+    setAlertUI("none", "Alerts unavailable: " + e.message);
+  }
+}
+
+async function enableAlerts() {
+  clearMsg();
+  var btn = document.getElementById("alertOn");
+  btn.disabled = true;
+  try {
+    var perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("Notifications are blocked. Allow them for this site in your browser settings, then try again.");
+    var key = (await alertApi({ pin: verifiedPin, action: "key" })).key;
+    var sub = await swReg.pushManager.getSubscription();
+    if (sub) { try { await sub.unsubscribe(); } catch (e) {} }
+    sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+    await alertApi({ pin: verifiedPin, action: "subscribe", subscription: sub.toJSON() });
+    setAlertUI("on", "Alerts are ON for this phone.");
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function testAlert() {
+  clearMsg();
+  var btn = document.getElementById("alertTest");
+  btn.disabled = true;
+  try {
+    var r = await alertApi({ pin: verifiedPin, action: "test" });
+    if (!r.sent) showError("No alert was delivered. Turn alerts off and on again.");
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function disableAlerts() {
+  clearMsg();
+  try {
+    var sub = await swReg.pushManager.getSubscription();
+    if (sub) {
+      await alertApi({ pin: verifiedPin, action: "unsubscribe", endpoint: sub.endpoint });
+      await sub.unsubscribe();
+    }
+    setAlertUI("off", "Alerts are OFF on this phone.");
+  } catch (e) {
+    showError(e.message);
   }
 }
 
